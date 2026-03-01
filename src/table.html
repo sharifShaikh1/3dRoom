@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ultimate Z-Frame Battle Station (Fixed)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Segoe UI', sans-serif; }
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #0ff; font-size: 24px; font-weight: bold; letter-spacing: 2px;
+            pointer-events: none; transition: opacity 0.5s;
+        }
+        #ui {
+            position: absolute; bottom: 20px; left: 20px; color: #888; font-size: 12px;
+            pointer-events: none; user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">OPTIMIZING GEOMETRY...</div>
+    <div id="ui">Z-FRAME ARCHITECTURE v5.1 (CLEAN BUILD)</div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+        import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+
+        // ==========================================
+        // SYSTEM INIT
+        // ==========================================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050505);
+        scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(3, 2.2, 3.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        renderer.useLegacyLights = false;
+        document.body.appendChild(renderer.domElement);
+
+        RectAreaLightUniformsLib.init();
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.maxPolarAngle = Math.PI / 2 - 0.02; 
+        controls.minDistance = 1;
+        controls.maxDistance = 8;
+        controls.target.set(0, 0.7, 0);
+
+        const pmremGenerator = new THREE.PMREMGenerator(renderer);
+        pmremGenerator.compileEquirectangularShader();
+        const envMap = pmremGenerator.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+        scene.environment = envMap;
+        scene.environmentIntensity = 1.0;
+
+        // ==========================================
+        // TEXTURE GENERATION ENGINE
+        // ==========================================
+        function createCarbonMaps() {
+            const size = 1024;
+            const canvasDiff = document.createElement('canvas'); canvasDiff.width = size; canvasDiff.height = size;
+            const ctxDiff = canvasDiff.getContext('2d');
+            const canvasBump = document.createElement('canvas'); canvasBump.width = size; canvasBump.height = size;
+            const ctxBump = canvasBump.getContext('2d');
+            const canvasRough = document.createElement('canvas'); canvasRough.width = size; canvasRough.height = size;
+            const ctxRough = canvasRough.getContext('2d');
+
+            ctxDiff.fillStyle = '#0a0a0a'; ctxDiff.fillRect(0,0,size,size);
+            ctxBump.fillStyle = '#808080'; ctxBump.fillRect(0,0,size,size);
+            ctxRough.fillStyle = '#ff0000'; ctxRough.fillRect(0,0,size,size);
+
+            const s = 32;
+            for(let y=0; y<size; y+=s) {
+                for(let x=0; x<size; x+=s) {
+                    const isV = ((x/s) + (y/s)) % 2 === 0;
+                    
+                    const gradD = ctxDiff.createLinearGradient(x,y, isV?x+s:x, isV?y:y+s);
+                    gradD.addColorStop(0, '#111'); gradD.addColorStop(0.5, '#2a2a2a'); gradD.addColorStop(1, '#111');
+                    ctxDiff.fillStyle = gradD; ctxDiff.fillRect(x,y,s,s);
+
+                    const gradB = ctxBump.createLinearGradient(x,y, isV?x+s:x, isV?y:y+s);
+                    gradB.addColorStop(0, '#404040'); gradB.addColorStop(0.5, '#ffffff'); gradB.addColorStop(1, '#404040');
+                    ctxBump.fillStyle = gradB; ctxBump.fillRect(x+1,y+1,s-2,s-2);
+
+                    const gradR = ctxRough.createLinearGradient(x,y, isV?x+s:x, isV?y:y+s);
+                    gradR.addColorStop(0, '#aa0000'); gradR.addColorStop(0.5, '#400000'); gradR.addColorStop(1, '#aa0000');
+                    ctxRough.fillStyle = gradR; ctxRough.fillRect(x,y,s,s);
+                }
+            }
+            
+            const diff = new THREE.CanvasTexture(canvasDiff); diff.wrapS = diff.wrapT = THREE.RepeatWrapping; diff.repeat.set(5,5); diff.anisotropy = 16;
+            const bump = new THREE.CanvasTexture(canvasBump); bump.wrapS = bump.wrapT = THREE.RepeatWrapping; bump.repeat.set(5,5); diff.anisotropy = 16;
+            const rough = new THREE.CanvasTexture(canvasRough); rough.wrapS = rough.wrapT = THREE.RepeatWrapping; rough.repeat.set(5,5); diff.anisotropy = 16;
+            
+            return { diff, bump, rough };
+        }
+
+        const carbonTextures = createCarbonMaps();
+
+        // ==========================================
+        // MATERIALS LIBRARY (CLEANED)
+        // ==========================================
+        const matCarbon = new THREE.MeshStandardMaterial({
+            map: carbonTextures.diff,
+            bumpMap: carbonTextures.bump,
+            bumpScale: 0.002,
+            roughnessMap: carbonTextures.rough, 
+            roughness: 1.0,
+            metalness: 0.3,
+            color: 0xffffff,
+            envMapIntensity: 1.0
+        });
+
+        // Fixed: Removed texture maps that caused "stringy" artifacts on extruded geometry sides
+        const matSteelFrame = new THREE.MeshStandardMaterial({
+            color: 0x151515,
+            roughness: 0.4,
+            metalness: 0.8, // Increased metalness for solid look
+            envMapIntensity: 1.0
+        });
+
+        const matPlasticArmor = new THREE.MeshStandardMaterial({
+            color: 0x050505,
+            roughness: 0.5,
+            metalness: 0.1,
+            envMapIntensity: 0.5
+        });
+
+        const matAccentRed = new THREE.MeshStandardMaterial({
+            color: 0xaa0000,
+            roughness: 0.3,
+            metalness: 0.1,
+            emissive: 0x550000,
+            emissiveIntensity: 0.2
+        });
+
+        const matLedStrip = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            emissive: 0x00ffff,
+            emissiveIntensity: 3,
+            toneMapped: false
+        });
+
+        const matMousepad = new THREE.MeshStandardMaterial({
+            color: 0x111111,
+            roughness: 0.9, 
+            metalness: 0.0
+        });
+
+        // ==========================================
+        // GEOMETRY CONSTRUCTION KERNEL
+        // ==========================================
+
+        class DeskBuilder {
+            constructor() {
+                this.group = new THREE.Group();
+                this.width = 2.0;
+                this.depth = 0.85;
+                this.height = 0.75;
+            }
+
+            // --- COMPONENT 1: The "Z" Frame Legs ---
+            createLeg(isRight) {
+                const legGroup = new THREE.Group();
+                const sign = isRight ? 1 : -1;
+
+                const footHeight = 0.05;
+                const legThickness = 0.08;
+
+                // 1. Stabilizing Feet
+                const footGeo = new THREE.BoxGeometry(0.65, footHeight, 0.1);
+                const foot = new THREE.Mesh(footGeo, matSteelFrame);
+                foot.position.set(0.3, footHeight/2, 0); 
+                legGroup.add(foot);
+
+                // Pads
+                const padGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.02, 16);
+                const pad1 = new THREE.Mesh(padGeo, matPlasticArmor);
+                pad1.position.set(-0.25, -footHeight/2 - 0.01, 0); 
+                foot.add(pad1);
+                const pad2 = new THREE.Mesh(padGeo, matPlasticArmor);
+                pad2.position.set(0.25, -footHeight/2 - 0.01, 0); 
+                foot.add(pad2);
+
+                // 2. The Main Z-Structure
+                const legPath = new THREE.Shape();
+                legPath.moveTo(0, 0); 
+                legPath.lineTo(0.55, 0); 
+                legPath.lineTo(0.55 - legThickness*0.5, legThickness); 
+                legPath.lineTo(0.2, legThickness); 
+                
+                const zHeight = this.height - footHeight; 
+                
+                legPath.lineTo(0.4, zHeight - legThickness); 
+                legPath.lineTo(0.6, zHeight - legThickness); 
+                legPath.lineTo(0.6, zHeight); 
+                legPath.lineTo(0.0, zHeight); 
+                legPath.lineTo(0.0, zHeight - legThickness); 
+                legPath.lineTo(-0.2 + legThickness, legThickness); 
+                legPath.lineTo(0, legThickness);
+                legPath.lineTo(0, 0);
+
+                const extrudeSettings = { steps: 1, depth: 0.06, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.003, bevelSegments: 2 };
+                const legGeo = new THREE.ExtrudeGeometry(legPath, extrudeSettings);
+                
+                const legMesh = new THREE.Mesh(legGeo, matSteelFrame);
+                legMesh.position.set(0, footHeight, -0.03); 
+                legGroup.add(legMesh);
+
+                // 3. Armor Cladding
+                const armorShape = new THREE.Shape();
+                armorShape.moveTo(0.18, legThickness + 0.05);
+                armorShape.lineTo(0.38, zHeight - legThickness - 0.05);
+                armorShape.lineTo(0.28, zHeight - legThickness - 0.05);
+                armorShape.lineTo(0.08, legThickness + 0.05);
+                
+                const armorGeo = new THREE.ExtrudeGeometry(armorShape, {depth: 0.08, bevelEnabled: true, bevelSize:0.005, bevelThickness:0.005});
+                const armor = new THREE.Mesh(armorGeo, matPlasticArmor);
+                armor.position.set(0, footHeight, -0.04); 
+                legGroup.add(armor);
+
+                // 4. LED Accent
+                const ledShape = new THREE.Shape();
+                ledShape.moveTo(0.20, legThickness + 0.1);
+                ledShape.lineTo(0.36, zHeight - legThickness - 0.1);
+                ledShape.lineTo(0.34, zHeight - legThickness - 0.1);
+                ledShape.lineTo(0.18, legThickness + 0.1);
+                const ledGeo = new THREE.ExtrudeGeometry(ledShape, {depth: 0.085, bevelEnabled: false});
+                const ledStrip = new THREE.Mesh(ledGeo, matLedStrip);
+                ledStrip.position.set(0, footHeight, -0.0425);
+                
+                this.leds = this.leds || [];
+                this.leds.push(ledStrip);
+                legGroup.add(ledStrip);
+
+                // --- PLACEMENT LOGIC ---
+                legGroup.rotation.y = -Math.PI / 2;
+                legGroup.position.set(sign * (this.width/2 - 0.25), 0, -0.3);
+                
+                this.group.add(legGroup);
+            }
+
+            // --- COMPONENT 2: The Complex Top ---
+            createTableTop() {
+                const shape = new THREE.Shape();
+                const w = this.width/2;
+                const d = this.depth/2;
+                
+                shape.moveTo(-w, -d + 0.1); 
+                shape.lineTo(-0.6, -d + 0.1);
+                shape.lineTo(-0.55, -d); 
+                shape.lineTo(0.55, -d);
+                shape.lineTo(0.6, -d + 0.1); 
+                shape.lineTo(w, -d + 0.1);
+                shape.lineTo(w, d - 0.2);
+                shape.lineTo(w - 0.05, d); 
+                shape.lineTo(0.4, d);
+                shape.bezierCurveTo(0.2, d-0.15, -0.2, d-0.15, -0.4, d);
+                shape.lineTo(-w + 0.05, d);
+                shape.lineTo(-w, d - 0.2);
+                shape.lineTo(-w, -d + 0.1);
+
+                // UPGRADED GEOMETRY SETTINGS FOR SMOOTHNESS
+                // curveSegments: 32 (was default 12) - makes the curves look like real circles
+                // bevelSegments: 8 (was 3) - makes the edge reflection perfectly smooth
+                const extrudeSettings = { 
+                    steps: 1, 
+                    depth: 0.04, 
+                    bevelEnabled: true, 
+                    bevelThickness: 0.01, 
+                    bevelSize: 0.01, 
+                    bevelSegments: 8, 
+                    curveSegments: 32 
+                };
+                const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
+                
+                const pos = geo.attributes.position;
+                const uv = geo.attributes.uv;
+                for(let i=0; i<pos.count; i++){
+                    const x = pos.getX(i);
+                    const z = pos.getY(i);
+                    uv.setXY(i, (x+w)/2.1, (z+d)/2.1);
+                }
+
+                const mesh = new THREE.Mesh(geo, matCarbon);
+                mesh.rotation.x = Math.PI/2;
+                mesh.position.y = this.height;
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                this.group.add(mesh);
+
+                // UPGRADED RIM GEOMETRY
+                const rimGeo = new THREE.ExtrudeGeometry(shape, {
+                    steps: 1, 
+                    depth: 0.02, 
+                    bevelEnabled: true, 
+                    bevelThickness: 0.015, 
+                    bevelSize: 0.015, 
+                    bevelSegments: 6,
+                    curveSegments: 32
+                });
+                const rim = new THREE.Mesh(rimGeo, matAccentRed);
+                rim.rotation.x = Math.PI/2;
+                rim.position.y = this.height - 0.01; 
+                rim.scale.set(1.005, 1.005, 1);
+                this.group.add(rim);
+            }
+
+            // --- COMPONENT 3: Accessories ---
+            createAccessories() {
+                // 1. Crossbar - Adjusted Position to be lower and visually connected
+                const barGeo = new THREE.CylinderGeometry(0.025, 0.025, this.width - 0.35, 16);
+                const bar = new THREE.Mesh(barGeo, matSteelFrame);
+                bar.rotation.z = Math.PI/2;
+                // Aligned with the vertical rear column of the Z-leg (Z = -0.28 range)
+                bar.position.set(0, this.height * 0.35, -0.28); 
+                this.group.add(bar);
+
+                // 2. Monitor Riser
+                const riserW = 0.8;
+                const riserD = 0.25;
+                const riserShape = new THREE.Shape();
+                riserShape.moveTo(-riserW/2, -riserD/2);
+                riserShape.lineTo(riserW/2, -riserD/2);
+                riserShape.lineTo(riserW/2 - 0.02, riserD/2);
+                riserShape.lineTo(-riserW/2 + 0.02, riserD/2);
+                
+                const riserGeo = new THREE.ExtrudeGeometry(riserShape, {depth: 0.02, bevelEnabled:true, bevelSize:0.005, bevelThickness:0.005});
+                const riser = new THREE.Mesh(riserGeo, matCarbon);
+                riser.rotation.x = Math.PI/2;
+                riser.position.set(0, this.height + 0.15, -0.25);
+                riser.castShadow = true;
+                this.group.add(riser);
+
+                const rLegGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.15, 16);
+                const rLeg1 = new THREE.Mesh(rLegGeo, matSteelFrame);
+                rLeg1.position.set(-0.3, this.height + 0.075, -0.25);
+                this.group.add(rLeg1);
+                const rLeg2 = rLeg1.clone();
+                rLeg2.position.set(0.3, this.height + 0.075, -0.25);
+                this.group.add(rLeg2);
+
+                // 3. Cup Holder - FIXED WIREFRAME
+                const cupGroup = new THREE.Group();
+                const ringGeo = new THREE.TorusGeometry(0.05, 0.005, 16, 32);
+                const ring = new THREE.Mesh(ringGeo, matPlasticArmor);
+                ring.rotation.x = Math.PI/2;
+                cupGroup.add(ring);
+                // Use solid plastic material instead of wireframe
+                const netGeo = new THREE.CylinderGeometry(0.04, 0.03, 0.08, 24, 1, true);
+                const net = new THREE.Mesh(netGeo, new THREE.MeshStandardMaterial({
+                    color: 0x111111, roughness: 0.5, side: THREE.DoubleSide, transparent: true, opacity: 0.8
+                })); 
+                net.position.y = -0.04;
+                cupGroup.add(net);
+                
+                const armGeo = new THREE.BoxGeometry(0.1, 0.01, 0.02);
+                const arm = new THREE.Mesh(armGeo, matSteelFrame);
+                arm.position.set(-0.06, 0, 0);
+                cupGroup.add(arm);
+                cupGroup.position.set(this.width/2 + 0.05, this.height, 0.2);
+                this.group.add(cupGroup);
+
+                // 4. Headphone Hook
+                const hookPath = new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(0,0,0),
+                    new THREE.Vector3(-0.05, 0, 0),
+                    new THREE.Vector3(-0.05, -0.05, 0),
+                    new THREE.Vector3(-0.03, -0.06, 0)
+                ]);
+                const hookGeo = new THREE.TubeGeometry(hookPath, 24, 0.008, 12, false);
+                const hook = new THREE.Mesh(hookGeo, matAccentRed);
+                hook.position.set(-this.width/2 + 0.05, this.height - 0.02, 0.2);
+                this.group.add(hook);
+
+                // 5. Desk Mat - FIXED FLOATING ISSUE
+                const matGeo = new THREE.PlaneGeometry(1.6, 0.7);
+                const mat = new THREE.Mesh(matGeo, matMousepad);
+                mat.rotation.x = -Math.PI/2;
+                // Positioned barely above table height (0.75 + 0.001)
+                mat.position.set(0, this.height + 0.001, 0); 
+                mat.receiveShadow = true;
+                this.group.add(mat);
+            }
+
+            build() {
+                this.createLeg(true);
+                this.createLeg(false);
+                this.createTableTop();
+                this.createAccessories();
+                return this.group;
+            }
+        }
+
+        // ==========================================
+        // SCENE POPULATION
+        // ==========================================
+
+        const builder = new DeskBuilder();
+        const desk = builder.build();
+        scene.add(desk);
+
+        // --- DYNAMIC LIGHTING ---
+        const underglow = new THREE.RectAreaLight(0x00ffff, 8, 1.5, 0.6);
+        underglow.position.set(0, 0.7, 0);
+        underglow.rotation.x = -Math.PI / 2;
+        underglow.lookAt(0,0,0);
+        scene.add(underglow);
+
+        const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+        sun.position.set(5, 8, 3);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(2048, 2048);
+        sun.shadow.bias = -0.0001;
+        sun.shadow.normalBias = 0.02;
+        scene.add(sun);
+
+        const rim = new THREE.SpotLight(0xff00ff, 8);
+        rim.position.set(-5, 5, -5);
+        rim.angle = Math.PI / 4;
+        rim.penumbra = 0.5;
+        rim.lookAt(0,0.5,0);
+        scene.add(rim);
+
+        const fillLight = new THREE.AmbientLight(0x404040, 0.5);
+        scene.add(fillLight);
+
+        // --- ANIMATION LOOP ---
+        const clock = new THREE.Clock();
+        document.getElementById('loading').style.opacity = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = clock.getElapsedTime();
+            const hue = (time * 0.05) % 1;
+            const color = new THREE.Color().setHSL(hue, 1, 0.5);
+            underglow.color.copy(color);
+            if(builder.leds) {
+                builder.leds.forEach(led => led.material.emissive.copy(color));
+            }
+            rim.color.setHSL((hue + 0.5) % 1, 1, 0.5);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>

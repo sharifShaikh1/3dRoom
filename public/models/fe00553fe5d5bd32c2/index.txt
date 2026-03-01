@@ -1,0 +1,12 @@
+﻿Name: Level 05 Bed
+Type: model
+Format: 3Ds Max 2019
+Export: OBJ
+Render: Arnold
+Polys: 562763
+Verts: 562801
+Matclasses: CoronaLegacyMtl
+Units: Millimeters
+Dimension: 2197.54 x 2883.65 x 1412.72
+https://wheelhouse.market/katalog/krovati/level-kr/level-05/
+
